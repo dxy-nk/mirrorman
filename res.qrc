@@ -1,0 +1,10 @@
+<RCC>
+    <qresource prefix="/">
+        <file>img/arrow.png</file>
+        <file>img/mirror_npc.png</file>
+        <file>img/villager_player.png</file>
+        <file>img/bg.png</file>
+        <file>img/mirror_player.png</file>
+        <file>img/villager_npc.png</file>
+    </qresource>
+</RCC>

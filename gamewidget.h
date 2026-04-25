@@ -7,6 +7,7 @@
 #include <QPoint>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QPixmap>
 
 class GameWidget : public QWidget
 {
@@ -34,11 +35,10 @@ private:
     struct Arrow {
         QPoint pos;
         int dx, dy;
-        int life;
+        int life; // 修复：确保life成员存在
     };
     QVector<Arrow> arrows;
     int arrowCount;
-    int crossbowCount;
 
     struct Attack {
         QPoint pos;
@@ -66,13 +66,6 @@ private:
     };
     QVector<VillagerNPC> villagers;
 
-    struct MirrorObj {
-        QPoint pos;
-        int hp;
-        bool alive;
-    };
-    QVector<MirrorObj> mirrorObjs;
-
     int score;
     int friendlyFireCount;
 
@@ -81,12 +74,19 @@ private:
     QTimer* spawnVillagerTimer;
     QTimer* spawnPackTimer;
 
-    void showStartDialog();
+    void resetGame();
     void shoot(int dx, int dy);
     void attack();
     void checkCollisions();
     void drawInfo(QPainter& p);
-    void shootCrossbow(int dx, int dy);
+    void checkCornerTransform();
+    // 自定义图片
+    QPixmap img_villager_player;
+    QPixmap img_mirror_player;
+    QPixmap img_mirror_npc;
+    QPixmap img_villager_npc;
+    QPixmap img_arrow;
+    QPixmap img_bg;
 };
 
 #endif

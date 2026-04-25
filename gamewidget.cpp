@@ -2,6 +2,9 @@
 #include <QMessageBox>
 #include <QRandomGenerator>
 #include <algorithm>
+#include <QKeyEvent>
+#include <QPainter>
+#include <QPen>
 
 GameWidget::GameWidget(QWidget *parent)
     : QWidget(parent)
@@ -10,20 +13,11 @@ GameWidget::GameWidget(QWidget *parent)
     playerPos = {400, 300};
     playerSpeed = 6;
 
-    arrowCount = 0;  // 初始弓箭为0，只能靠捡
+    arrowCount = 0;
     score = 0;
     friendlyFireCount = 0;
 
     setFocusPolicy(Qt::StrongFocus);
-
-    mirrorObjs = {
-        {{20, 20}, 3, true},
-        {{780, 20}, 3, true},
-        {{20, 580}, 3, true},
-        {{780, 580}, 3, true}
-    };
-
-    showStartDialog();
 
     gameTimer = new QTimer(this);
     spawnMirrorTimer = new QTimer(this);
@@ -39,45 +33,53 @@ GameWidget::GameWidget(QWidget *parent)
     spawnMirrorTimer->start(6000);
     spawnVillagerTimer->start(6000);
     spawnPackTimer->start(5000);
+    // 图片加载
+    img_bg.load(":/img/bg.png");
+    img_villager_player.load(":/img/villager_player.png");
+    img_mirror_player.load(":/img/mirror_player.png");
+    img_mirror_npc.load(":/img/mirror_npc.png");
+    img_villager_npc.load(":/img/villager_npc.png");
+    img_arrow.load(":/img/arrow.png");
+
+    // 背景、弓箭：允许拉伸
+    img_bg = img_bg.scaled(800, 600, Qt::IgnoreAspectRatio);
+    img_arrow = img_arrow.scaled(20, 10, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    img_villager_player = img_villager_player.scaled(40, 80, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    img_mirror_player   = img_mirror_player.scaled(40, 80, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    img_mirror_npc      = img_mirror_npc.scaled(40, 80, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    img_villager_npc    = img_villager_npc.scaled(40, 80, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 }
 
-void GameWidget::showStartDialog()
+void GameWidget::resetGame()
 {
-    QString s = R"(
-【游戏规则】
-初始身份：普通镇民
-
-【镇民】
-WASD移动
-方向键 → 发射弓箭
-初始没有弓箭，拾取箭包一次获得3支
-被镜像人碰到 → 直接死亡
-触碰到镜子 → 变为镜像人
-
-【镜像人】
-空格攻击（范围扩大两倍）
-击杀镇民 +3分，破坏弓箭 +1分
-攻击命中同类 = 误杀
-误杀3次 → 净化变回镇民
-NPC直线来回移动
-)";
-    QMessageBox::information(this, "游戏告示", s);
+    currentRole = Villager;
+    playerPos = {400, 300};
+    arrowCount = 0;
+    score = 0;
+    friendlyFireCount = 0;
+    arrows.clear();
+    attacks.clear();
+    packs.clear();
+    mirrors.clear();
+    villagers.clear();
 }
 
 void GameWidget::spawnFromMirror()
 {
     if (mirrors.size() >= 6) return;
 
-    QVector<MirrorObj> alive;
-    for (auto& m : mirrorObjs)
-        if (m.alive) alive.append(m);
-    if (alive.isEmpty()) return;
-
-    int idx = QRandomGenerator::global()->bounded(alive.size());
     int dx = QRandomGenerator::global()->bounded(2) ? 1 : -1;
     int dy = QRandomGenerator::global()->bounded(2) ? 1 : -1;
-
-    mirrors.append(MirrorNPC{alive[idx].pos, 3, dx, dy});
+    QPoint spawnPos;
+    int rand = QRandomGenerator::global()->bounded(4);
+    switch(rand){
+    case 0: spawnPos = {20,20}; break;
+    case 1: spawnPos = {780,20}; break;
+    case 2: spawnPos = {20,580}; break;
+    case 3: spawnPos = {780,580}; break;
+    default: spawnPos = {400,300}; break;
+    }
+    mirrors.append(MirrorNPC{spawnPos, 3, dx, dy});
 }
 
 void GameWidget::spawnVillagerNPC()
@@ -111,6 +113,25 @@ void GameWidget::attack()
 {
     if (currentRole != MirrorPlayer) return;
     attacks.append(Attack{playerPos, 12});
+}
+
+void GameWidget::checkCornerTransform()
+{
+    if(currentRole != Villager) return;
+
+    int x = playerPos.x();
+    int y = playerPos.y();
+    const int detectRange = 80;
+
+    bool topLeft = (x < detectRange && y < detectRange);
+    bool topRight = (x > 800-detectRange && y < detectRange);
+    bool bottomLeft = (x < detectRange && y > 600-detectRange);
+    bool bottomRight = (x > 800-detectRange && y > 600-detectRange);
+
+    if(topLeft || topRight || bottomLeft || bottomRight){
+        currentRole = MirrorPlayer;
+        QMessageBox::information(this, "转化", "考生进入镜子，变成镜像人");
+    }
 }
 
 void GameWidget::gameUpdate()
@@ -147,6 +168,7 @@ void GameWidget::gameUpdate()
         if (v.pos.y() < 0 || v.pos.y() > 600) v.dy *= -1;
     }
 
+    checkCornerTransform();
     checkCollisions();
     update();
 }
@@ -155,7 +177,6 @@ void GameWidget::checkCollisions()
 {
     auto dist = [](QPoint a, QPoint b){ return (a-b).manhattanLength(); };
 
-    // 捡箭包：一次 +3 弓箭
     if (currentRole == Villager) {
         for (int i = packs.size()-1; i >= 0; --i) {
             if (dist(playerPos, packs[i].pos) < 25) {
@@ -165,59 +186,40 @@ void GameWidget::checkCollisions()
         }
     }
 
-    // 碰到镜子 → 变镜像人
-    if (currentRole == Villager) {
-        for (auto& m : mirrorObjs) {
-            if (m.alive && dist(playerPos, m.pos) < 30) {
-                currentRole = MirrorPlayer;
-                QMessageBox::information(this, "转化", "你触碰到镜子，成为镜像人！");
-                return;
-            }
-        }
-    }
-
-    // 被镜像人碰到 → 直接死亡
     if (currentRole == Villager) {
         for (int mi = mirrors.size()-1; mi >=0; --mi) {
             if (dist(playerPos, mirrors[mi].pos) < 24) {
-                QMessageBox::information(this, "提示", "已死亡");
-                playerPos = {400, 300};
+                QString text = QString("考生遭遇一名饥饿的镜像人，宣告死亡。\n本局得分：%1\n再来一局？").arg(score);
+                auto btn = QMessageBox::question(this, "死亡", text, QMessageBox::Yes|QMessageBox::No);
+                if(btn == QMessageBox::Yes){
+                    resetGame();
+                }else{
+                    close();
+                }
                 return;
             }
         }
     }
 
-    // 弓箭击中逻辑
     if (currentRole == Villager) {
         for (int ai = arrows.size()-1; ai >=0; --ai) {
             auto& a = arrows[ai];
-            bool hit = false;
-
-            for (auto& m : mirrorObjs) {
-                if (m.alive && dist(a.pos, m.pos) < 25) {
-                    m.hp--;
-                    if (m.hp <=0) { m.alive = false; score +=10; }
-                    arrows.removeAt(ai); hit = true; break;
-                }
-            }
-            if (hit) continue;
-
             for (int mi = mirrors.size()-1; mi >=0; --mi) {
                 if (dist(a.pos, mirrors[mi].pos) < 22) {
                     mirrors[mi].hp--;
                     if (mirrors[mi].hp <=0) { mirrors.removeAt(mi); score +=3; }
-                    arrows.removeAt(ai); hit = true; break;
+                    arrows.removeAt(ai);
+                    break;
                 }
             }
         }
     }
 
-    // 镜像人攻击
     if (currentRole == MirrorPlayer) {
         for (int ai = attacks.size()-1; ai >=0; --ai) {
             auto& atk = attacks[ai];
             for (int vi = villagers.size()-1; vi >=0; --vi) {
-                if (dist(atk.pos, villagers[vi].pos) < 50) {
+                if (dist(atk.pos, villagers[vi].pos) < 80) {
                     villagers.removeAt(vi); score +=3;
                 }
             }
@@ -228,14 +230,6 @@ void GameWidget::checkCollisions()
             }
         }
 
-        // 镜像人吃箭包
-        for (int pi = packs.size()-1; pi >=0; --pi) {
-            if (dist(playerPos, packs[pi].pos) < 25) {
-                packs.removeAt(pi); score +=1;
-            }
-        }
-
-        // 误杀3次净化
         if (friendlyFireCount >= 3) {
             currentRole = Villager;
             QMessageBox::information(this, "净化", "你已净化，恢复为镇民！");
@@ -279,30 +273,68 @@ void GameWidget::paintEvent(QPaintEvent *e)
 {
     Q_UNUSED(e);
     QPainter p(this);
-    p.fillRect(rect(), QColor(245,245,245));
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
 
-    p.setBrush(Qt::yellow);
-    for (auto& pack : packs) p.drawEllipse(pack.pos,6,6);
+    // 背景图
+    p.drawPixmap(0, 0, img_bg);
 
-    p.setPen(Qt::black);
-    for (auto& a : arrows) p.drawLine(a.pos, a.pos + QPoint(a.dx,a.dy)*2);
+    // 箭包：保留黄色小圆 不变
+    if(currentRole == Villager){
+        p.setBrush(Qt::yellow);
+        for (auto& pack : packs)
+            p.drawEllipse(pack.pos,6,6);
+    }
 
+    // 【移除原有弓箭线段】只用弓箭图片 + 方向旋转
+    for (auto& a : arrows)
+    {
+        p.save();
+        p.translate(a.pos);
+        // 根据飞行方向旋转箭头
+        if(a.dx > 0)      p.rotate(0);
+        else if(a.dx < 0) p.rotate(180);
+        else if(a.dy < 0) p.rotate(270);
+        else if(a.dy > 0) p.rotate(90);
+
+        // 居中绘制弓箭图片
+        p.drawPixmap(-10, -5, img_arrow);
+        p.restore();
+    }
+
+    // 攻击红圈 保留原版
     p.setPen(QPen(Qt::darkRed,2));
     p.setBrush(Qt::NoBrush);
-    for (auto& a : attacks) p.drawEllipse(a.pos,50,50);
+    for (auto& atk : attacks)
+        p.drawEllipse(atk.pos,60,60);
 
-    p.setBrush(Qt::cyan);
-    for (auto& m : mirrorObjs)
-        if (m.alive) p.drawRect(m.pos.x()-12,m.pos.y()-12,24,24);
+    // 镜像NPC
+    for (auto& m : mirrors)
+    {
+        QRect npcRect(m.pos.x()-20, m.pos.y()-40, 40, 80);
+        p.drawPixmap(npcRect, img_mirror_npc);
+    }
 
-    p.setBrush(Qt::red);
-    for (auto& m : mirrors) p.drawEllipse(m.pos,10,10);
+    // 村民NPC
+    if(currentRole == MirrorPlayer){
+        for (auto& v : villagers)
+        {
+            QRect npcRect(v.pos.x()-20, v.pos.y()-40, 40, 80);
+            p.drawPixmap(npcRect, img_villager_npc);
+        }
+    }
 
-    p.setBrush(Qt::green);
-    for (auto& v : villagers) p.drawEllipse(v.pos,10,10);
+    // 玩家
+    if(currentRole == Villager)
+    {
+        QRect playerRect(playerPos.x()-20, playerPos.y()-40, 40, 80);
+        p.drawPixmap(playerRect, img_villager_player);
+    }
+    else
+    {
+        QRect playerRect(playerPos.x()-20, playerPos.y()-40, 40, 80);
+        p.drawPixmap(playerRect, img_mirror_player);
+    }
 
-    p.setBrush(currentRole == Villager ? Qt::blue : Qt::darkRed);
-    p.drawEllipse(playerPos,12,12);
-
+    // 界面文字
     drawInfo(p);
 }
