@@ -11,3 +11,7 @@ SOURCES += \
 HEADERS += \
     gamewidget.h \
     mainwindow.h
+
+RESOURCES += \
+    res.qrc
+

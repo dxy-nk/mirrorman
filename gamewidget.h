@@ -8,6 +8,7 @@
 #include <QKeyEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QLabel>
 
 class GameWidget : public QWidget
 {
@@ -15,9 +16,15 @@ class GameWidget : public QWidget
 public:
     explicit GameWidget(QWidget *parent = nullptr);
 
+private:
+    QLabel* guideImg;
+    int picNum;
+    int villagerKilledCount;
+
 protected:
     void paintEvent(QPaintEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
 
 private slots:
     void gameUpdate();
@@ -35,7 +42,7 @@ private:
     struct Arrow {
         QPoint pos;
         int dx, dy;
-        int life; // 修复：确保life成员存在
+        int life;
     };
     QVector<Arrow> arrows;
     int arrowCount;
@@ -68,6 +75,7 @@ private:
 
     int score;
     int friendlyFireCount;
+    int spawnedMirrorCount;
 
     QTimer* gameTimer;
     QTimer* spawnMirrorTimer;
@@ -80,7 +88,8 @@ private:
     void checkCollisions();
     void drawInfo(QPainter& p);
     void checkCornerTransform();
-    // 自定义图片
+    void triggerSecretWin();
+
     QPixmap img_villager_player;
     QPixmap img_mirror_player;
     QPixmap img_mirror_npc;
